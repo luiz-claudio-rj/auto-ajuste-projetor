@@ -44,6 +44,7 @@ public class MainActivity extends Activity {
     private HttpsServer server;
     private PatternView view;
     private String token, url, baseUrl;
+    private String[] caFingerprint;
     private volatile Mode mode = Mode.QR;
     private volatile int afPct = -1;
     private volatile String status = "Iniciando…";
@@ -69,6 +70,7 @@ public class MainActivity extends Activity {
         String ip = localIp();
         baseUrl = "https://" + (ip != null ? ip : "?") + ":" + PORT;
         url = baseUrl + "/?t=" + token;
+        caFingerprint = fingerprint();
         view.setQr(qr(url, 560));
         Log.i(TAG, "URL: " + url); // visível só via adb logcat
 
@@ -95,7 +97,7 @@ public class MainActivity extends Activity {
     }
 
     private void startServer() {
-        server = new HttpsServer(PORT, this::handle);
+        server = new HttpsServer(PORT, this::handle, this::maxBody);
         try (InputStream p12 = getAssets().open("tls.p12")) {
             server.start(p12, "autoajuste".toCharArray());
             status = "Escaneie o QR Code com a câmera do iPhone";
@@ -288,6 +290,26 @@ public class MainActivity extends Activity {
 
     private static String esc(String s) { return s.replace("\\", "\\\\").replace("\"", "\\\""); }
 
+    /** SHA-256 do certificado em duas linhas. Vem da tela do projetor, que quem intercepta o Wi-Fi não consegue alterar. */
+    private String[] fingerprint() {
+        try (InputStream in = getAssets().open("ca.crt")) {
+            java.security.cert.Certificate c = java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(in);
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(c.getEncoded());
+            StringBuilder a = new StringBuilder(), b = new StringBuilder();
+            for (int i = 0; i < d.length; i++) (i < 16 ? a : b).append(String.format(Locale.US, i % 16 == 0 ? "%02X" : " %02X", d[i]));
+            return new String[]{a.toString(), b.toString()};
+        } catch (Exception e) {
+            Log.w(TAG, "fingerprint", e);
+            return null;
+        }
+    }
+
+    /** Sem o código, nenhum corpo é aceito. A foto de falha é o único envio maior. */
+    private int maxBody(HttpsServer.Request req) {
+        if (!token.equals(req.param("t"))) return 0;
+        return "/api/frame".equals(req.path) ? 2 * 1024 * 1024 : 64 * 1024;
+    }
+
     /** O código é sorteado uma vez e mantido: assim o app instalado no celular não pede outro a cada abertura. */
     private String loadToken() {
         android.content.SharedPreferences prefs = getSharedPreferences("auto_ajuste", MODE_PRIVATE);
@@ -427,6 +449,15 @@ public class MainActivity extends Activity {
             c.drawText(token.substring(0, 4) + " " + token.substring(4), tx, qy + 560, p);
             p.setLetterSpacing(0f);
             p.setTypeface(Typeface.DEFAULT);
+            if (caFingerprint != null) {
+                p.setTextSize(24);
+                p.setColor(Color.rgb(190, 210, 230));
+                c.drawText("Só instale o certificado se o SHA-256 no celular for igual a este:", tx, qy + 612, p);
+                p.setTypeface(Typeface.MONOSPACE);
+                c.drawText(caFingerprint[0], tx, qy + 646, p);
+                c.drawText(caFingerprint[1], tx, qy + 678, p);
+                p.setTypeface(Typeface.DEFAULT);
+            }
         }
 
         /**

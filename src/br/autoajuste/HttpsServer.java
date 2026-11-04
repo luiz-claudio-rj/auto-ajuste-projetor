@@ -15,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -23,7 +24,9 @@ import javax.net.ssl.SSLServerSocket;
 /** Servidor HTTPS minimalista (HTTP/1.1, Connection: close). Só para a rede local. */
 public final class HttpsServer {
     private static final String TAG = "AutoAjuste/Http";
-    private static final int MAX_BODY = 8 * 1024 * 1024;
+    private static final int MAX_CONNECTIONS = 32;
+    private static final int MAX_HEADERS = 64, MAX_HEADER_BYTES = 32 * 1024;
+    private static final long REQUEST_DEADLINE_MS = 20000;
 
     public static final class Request {
         public String method, path, query;
@@ -64,16 +67,22 @@ public final class HttpsServer {
 
     public interface Handler { Response handle(Request req) throws Exception; }
 
+    /** Tamanho máximo do corpo, decidido antes de reservar memória: quem não tem o código não envia nada. */
+    public interface BodyLimit { int maxBody(Request req); }
+
     private final int port;
     private final Handler handler;
+    private final BodyLimit bodyLimit;
+    private final Semaphore slots = new Semaphore(MAX_CONNECTIONS);
     // cached: cada conexão keep-alive ocupa uma thread enquanto estiver aberta (o navegador abre até ~6)
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private volatile SSLServerSocket server;
     private volatile boolean running;
 
-    public HttpsServer(int port, Handler handler) {
+    public HttpsServer(int port, Handler handler, BodyLimit bodyLimit) {
         this.port = port;
         this.handler = handler;
+        this.bodyLimit = bodyLimit;
     }
 
     public void start(InputStream p12, char[] password) throws Exception {
@@ -94,7 +103,18 @@ public final class HttpsServer {
             while (running) {
                 try {
                     Socket s = server.accept();
-                    pool.execute(() -> serve(s));
+                    if (!slots.tryAcquire()) {
+                        s.close();
+                        continue;
+                    }
+                    try {
+                        pool.execute(() -> {
+                            try { serve(s); } finally { slots.release(); }
+                        });
+                    } catch (RuntimeException e) {
+                        slots.release();
+                        s.close();
+                    }
                 } catch (Exception e) {
                     if (running) Log.w(TAG, "accept: " + e);
                 }
@@ -134,15 +154,20 @@ public final class HttpsServer {
             }
         } catch (java.net.SocketTimeoutException e) {
             // conexão ociosa: normal
-        } catch (Exception e) {
+        } catch (Throwable e) {          // inclui falta de memória: derruba só esta conexão
             Log.d(TAG, "conexão: " + e);
         }
     }
 
-    private static String readLine(InputStream in) throws Exception {
+    private static void checkDeadline(long deadline) {
+        if (System.currentTimeMillis() > deadline) throw new IllegalStateException("requisição lenta demais");
+    }
+
+    private static String readLine(InputStream in, long deadline) throws Exception {
         ByteArrayOutputStream b = new ByteArrayOutputStream();
         int c;
         while ((c = in.read()) != -1) {
+            checkDeadline(deadline);
             if (c == '\n') break;
             if (c != '\r') b.write(c);
             if (b.size() > 16384) throw new IllegalStateException("linha muito longa");
@@ -151,8 +176,12 @@ public final class HttpsServer {
         return b.toString("UTF-8");
     }
 
-    private static Request read(InputStream in) throws Exception {
-        String line = readLine(in);
+    private Request read(InputStream in) throws Exception {
+        in.mark(1);                      // espera ociosa do keep-alive não conta para o prazo da requisição
+        if (in.read() == -1) return null;
+        in.reset();
+        long deadline = System.currentTimeMillis() + REQUEST_DEADLINE_MS;
+        String line = readLine(in, deadline);
         if (line == null || line.isEmpty()) return null;
         String[] parts = line.split(" ");
         if (parts.length < 2) return null;
@@ -163,17 +192,21 @@ public final class HttpsServer {
         r.path = q >= 0 ? target.substring(0, q) : target;
         r.query = q >= 0 ? target.substring(q + 1) : null;
         String h;
-        while ((h = readLine(in)) != null && !h.isEmpty()) {
+        int count = 0, headerBytes = 0;
+        while ((h = readLine(in, deadline)) != null && !h.isEmpty()) {
+            headerBytes += h.length();
+            if (++count > MAX_HEADERS || headerBytes > MAX_HEADER_BYTES) throw new IllegalStateException("cabeçalhos demais");
             int i = h.indexOf(':');
             if (i > 0) r.headers.put(h.substring(0, i).trim().toLowerCase(Locale.ROOT), h.substring(i + 1).trim());
         }
         String cl = r.headers.get("content-length");
         if (cl != null) {
             int n = Integer.parseInt(cl);
-            if (n < 0 || n > MAX_BODY) throw new IllegalStateException("corpo grande demais");
+            if (n < 0 || n > bodyLimit.maxBody(r)) throw new IllegalStateException("corpo não permitido");
             byte[] body = new byte[n];
             int off = 0;
             while (off < n) {
+                checkDeadline(deadline);
                 int k = in.read(body, off, n - off);
                 if (k < 0) break;
                 off += k;
