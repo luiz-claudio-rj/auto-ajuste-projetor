@@ -6,6 +6,7 @@ import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -15,7 +16,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Semaphore;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -24,7 +24,8 @@ import javax.net.ssl.SSLServerSocket;
 /** Servidor HTTPS minimalista (HTTP/1.1, Connection: close). Só para a rede local. */
 public final class HttpsServer {
     private static final String TAG = "AutoAjuste/Http";
-    private static final int MAX_CONNECTIONS = 32;
+    private static final int MAX_CONNECTIONS = 32, MAX_PER_ADDRESS = 16;   // navegador abre até ~6; navegador e app instalado somam 12
+    private static final int PRE_AUTH_TIMEOUT_MS = 8000, IDLE_TIMEOUT_MS = 30000;
     private static final int MAX_HEADERS = 64, MAX_HEADER_BYTES = 32 * 1024;
     private static final long REQUEST_DEADLINE_MS = 20000;
 
@@ -67,13 +68,14 @@ public final class HttpsServer {
 
     public interface Handler { Response handle(Request req) throws Exception; }
 
-    /** Tamanho máximo do corpo, decidido antes de reservar memória: quem não tem o código não envia nada. */
+    /** Tamanho máximo do corpo, decidido antes de reservar memória. Zero significa sem código válido. */
     public interface BodyLimit { int maxBody(Request req); }
 
     private final int port;
     private final Handler handler;
     private final BodyLimit bodyLimit;
-    private final Semaphore slots = new Semaphore(MAX_CONNECTIONS);
+    private final Map<InetAddress, Integer> open = new HashMap<>();
+    private int openTotal;
     // cached: cada conexão keep-alive ocupa uma thread enquanto estiver aberta (o navegador abre até ~6)
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private volatile SSLServerSocket server;
@@ -103,16 +105,17 @@ public final class HttpsServer {
             while (running) {
                 try {
                     Socket s = server.accept();
-                    if (!slots.tryAcquire()) {
+                    InetAddress from = s.getInetAddress();
+                    if (!reserve(from)) {
                         s.close();
                         continue;
                     }
                     try {
                         pool.execute(() -> {
-                            try { serve(s); } finally { slots.release(); }
+                            try { serve(s); } finally { release(from); }
                         });
                     } catch (RuntimeException e) {
-                        slots.release();
+                        release(from);
                         s.close();
                     }
                 } catch (Exception e) {
@@ -125,6 +128,20 @@ public final class HttpsServer {
         Log.i(TAG, "ouvindo em :" + port);
     }
 
+    private synchronized boolean reserve(InetAddress from) {
+        int mine = open.getOrDefault(from, 0);
+        if (openTotal >= MAX_CONNECTIONS || mine >= MAX_PER_ADDRESS) return false;
+        open.put(from, mine + 1);
+        openTotal++;
+        return true;
+    }
+
+    private synchronized void release(InetAddress from) {
+        int mine = open.getOrDefault(from, 1) - 1;
+        if (mine <= 0) open.remove(from); else open.put(from, mine);
+        openTotal--;
+    }
+
     public void stop() {
         running = false;
         try { if (server != null) server.close(); } catch (Exception ignored) {}
@@ -134,12 +151,14 @@ public final class HttpsServer {
     /** Atende várias requisições na mesma conexão TLS (keep-alive) para evitar handshakes repetidos. */
     private void serve(Socket s) {
         try (Socket sock = s) {
-            sock.setSoTimeout(30000);
+            sock.setSoTimeout(PRE_AUTH_TIMEOUT_MS);        // sem código, a conexão não fica ocupando vaga
             InputStream in = new BufferedInputStream(sock.getInputStream());
             OutputStream out = sock.getOutputStream();
             for (int n = 0; n < 10000 && running; n++) {
                 Request req = read(in);
                 if (req == null) return;
+                boolean authorized = bodyLimit.maxBody(req) > 0;
+                if (authorized) sock.setSoTimeout(IDLE_TIMEOUT_MS);
                 Response resp;
                 try {
                     resp = handler.handle(req);
@@ -148,7 +167,7 @@ public final class HttpsServer {
                     Log.w(TAG, "handler: " + e);
                     resp = Response.text(500, "erro: " + e.getMessage());
                 }
-                boolean close = "close".equalsIgnoreCase(req.headers.get("connection"));
+                boolean close = !authorized || "close".equalsIgnoreCase(req.headers.get("connection"));
                 write(out, resp, !close);
                 if (close) return;
             }
