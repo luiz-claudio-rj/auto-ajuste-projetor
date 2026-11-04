@@ -18,8 +18,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.KeyManagerFactory;
@@ -82,7 +82,7 @@ public final class HttpsServer {
     private final BodyLimit bodyLimit;
     private final Map<String, Integer> open = new HashMap<>(), preAuth = new HashMap<>();
     private int openTotal, preAuthTotal;
-    private final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor(r -> {
+    private final ScheduledThreadPoolExecutor watchdog = new ScheduledThreadPoolExecutor(1, r -> {
         Thread t = new Thread(r, "https-prazo");
         t.setDaemon(true);
         return t;
@@ -96,6 +96,7 @@ public final class HttpsServer {
         this.port = port;
         this.handler = handler;
         this.bodyLimit = bodyLimit;
+        watchdog.setRemoveOnCancelPolicy(true);    // sem isso, cada conexão encerrada fica na fila até o prazo vencer
     }
 
     public void start(InputStream p12, char[] password) throws Exception {
@@ -127,7 +128,7 @@ public final class HttpsServer {
                         release(from, true);
                         s.close();
                     }
-                } catch (Exception e) {
+                } catch (Throwable e) {          // inclui falta de memória: o servidor continua aceitando conexões
                     if (running) Log.w(TAG, "accept: " + e);
                 }
             }
