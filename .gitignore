@@ -1,0 +1,13 @@
+build/
+.DS_Store
+.playwright-mcp/
+
+# chaves e certificados: cada projetor gera os seus com certs/gerar.sh
+certs/*.key
+certs/*.crt
+certs/v1/
+assets/tls.p12
+assets/ca.crt
+
+# fotos reais de um quarto, usadas só nos testes locais
+tests/fixtures/
