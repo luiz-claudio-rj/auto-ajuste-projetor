@@ -124,12 +124,16 @@ public final class HttpsServer {
                     }
                     try {
                         pool.execute(() -> serve(s, from));
-                    } catch (RuntimeException e) {
+                    } catch (Throwable e) {      // sem thread disponível: devolve a vaga, senão ela ficaria presa
                         release(from, true);
-                        s.close();
+                        closeQuietly(s);
+                        Log.w(TAG, "sem thread: " + e);
                     }
                 } catch (Throwable e) {          // inclui falta de memória: o servidor continua aceitando conexões
-                    if (running) Log.w(TAG, "accept: " + e);
+                    if (running) {
+                        Log.w(TAG, "accept: " + e);
+                        try { Thread.sleep(100); } catch (InterruptedException stop) { return; }
+                    }
                 }
             }
         }, "https-accept");
@@ -187,8 +191,9 @@ public final class HttpsServer {
         boolean preAuthSlot = true;
         // prazo fixo desde a abertura: vale para o handshake e para quem envia aos poucos, que timeout de leitura não pega.
         // O fechamento roda no pool porque fechar um socket TLS pode demorar, e o vigia é um só.
-        ScheduledFuture<?> deadline = watchdog.schedule(() -> pool.execute(() -> closeQuietly(s)), PRE_AUTH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        ScheduledFuture<?> deadline = null;
         try (Socket sock = s) {
+            deadline = watchdog.schedule(() -> pool.execute(() -> closeQuietly(s)), PRE_AUTH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             sock.setSoTimeout(PRE_AUTH_TIMEOUT_MS);
             InputStream in = new BufferedInputStream(sock.getInputStream());
             OutputStream out = sock.getOutputStream();
@@ -219,7 +224,7 @@ public final class HttpsServer {
         } catch (Throwable e) {          // inclui falta de memória: derruba só esta conexão
             Log.d(TAG, "conexão: " + e);
         } finally {
-            deadline.cancel(false);
+            if (deadline != null) deadline.cancel(false);
             release(from, preAuthSlot);
         }
     }
