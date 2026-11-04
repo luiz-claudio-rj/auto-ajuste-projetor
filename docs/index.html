@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto Ajuste: keystone e foco pelo celular no projetor TD95 Pro</title>
+<meta name="description" content="App aberto que endireita a imagem e acerta o foco do projetor TD95 Pro usando a câmera do celular, sem nuvem e sem conta.">
+<meta property="og:title" content="Auto Ajuste">
+<meta property="og:description" content="Mudou o projetor de lugar? Aponte o celular e a imagem fica reta e nítida.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="pt_BR">
+<meta name="theme-color" content="#2A2E33">
+<link rel="icon" href="icon.png">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  @font-face {
+    font-family: Archivo; src: url(fonts/archivo.woff2) format("woff2");
+    font-weight: 400 800; font-stretch: 75% 125%; font-display: swap;
+  }
+  :root {
+    --parede: #2A2E33;
+    --parede-clara: #363B41;
+    --linha: #4A5057;
+    --luz: #F1F3EC;
+    --texto: #DADDD7;
+    --mudo: #A4ABAE;
+    --tinta: #15171A;
+    --r: 255, 40, 70;
+    --b: 40, 110, 255;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--parede); color: var(--texto); font: 400 1.125rem/1.6 Archivo, system-ui, sans-serif; }
+  a { color: var(--luz); text-underline-offset: .18em; }
+  :focus-visible { outline: 3px solid var(--luz); outline-offset: 3px; }
+  img { display: block; max-width: 100%; height: auto; }
+
+  /* ---- parede e projeção ---- */
+  .abertura {
+    padding: clamp(12px, 3vw, 32px) clamp(10px, 3vw, 40px) 40px;
+    background: radial-gradient(70% 62% at 50% 40%, #41474E, var(--parede) 72%);
+  }
+  .palco { position: relative; width: min(100%, 1120px, calc((100svh - 190px) * 1.62)); min-width: min(100%, 320px); margin: 0 auto; aspect-ratio: 1.62; container-type: inline-size; }
+  #tela { position: absolute; left: 6%; top: 6%; width: 88%; height: 88%; transform-origin: 0 0; background: var(--luz); color: var(--tinta); overflow: hidden;
+          box-shadow: 0 0 9cqw rgba(241, 243, 236, .13); }
+  .imagem { position: absolute; inset: 0; padding: 2.1cqw; background: conic-gradient(var(--tinta) 25%, var(--luz) 0 50%, var(--tinta) 0 75%, var(--luz) 0) 0 0 / 1.3cqw 1.3cqw; }
+  .imagem-miolo { height: 100%; background: var(--luz); display: grid; grid-template-columns: 1fr 34%; gap: 2.5cqw; align-items: center; padding: 3cqw 3.6cqw; }
+  h1 { margin: 0; font-size: 6.7cqw; line-height: 1.02; font-weight: 750; font-stretch: 86%; letter-spacing: -.012em; text-wrap: balance;
+       text-shadow: calc(var(--franja, 0) * 1cqw) 0 rgba(var(--r), .7), calc(var(--franja, 0) * -1cqw) 0 rgba(var(--b), .7); }
+  .estrela { width: 100%; height: auto; display: block; }
+  #pontos { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+  #pontos i { position: absolute; width: 3.6cqw; aspect-ratio: 1; margin: -1.8cqw 0 0 -1.8cqw; border-radius: 50%; background: #fff; }
+  .canto { position: absolute; width: 48px; height: 48px; margin: -24px 0 0 -24px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: grab; touch-action: none; }
+  .canto::after { content: ""; position: absolute; inset: 15px; border-radius: 50%; background: var(--luz); box-shadow: 0 0 0 2px var(--parede), 0 0 0 4px var(--luz); }
+  .canto:active { cursor: grabbing; }
+
+  .comandos { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 14px; margin-top: 14px; min-height: 48px; }
+  .botao { display: inline-flex; align-items: center; height: 48px; padding: 0 22px; border-radius: 6px; border: 1px solid var(--luz); font: 650 1rem/1 Archivo, sans-serif; text-decoration: none; cursor: pointer; }
+  .botao.cheio { background: var(--luz); color: var(--tinta); }
+  .botao.vazio { background: transparent; color: var(--luz); }
+  #estado { flex-basis: 100%; text-align: center; color: var(--mudo); font-size: 1rem; min-height: 1.6em; order: 3; }
+
+  /* ---- texto ---- */
+  .bloco { max-width: 1040px; margin: 0 auto; padding: clamp(48px, 8vw, 88px) clamp(20px, 5vw, 40px) 0; }
+  .abre { max-width: 34em; font-size: clamp(1.3rem, 1rem + 1.2vw, 1.7rem); line-height: 1.38; font-weight: 500; color: var(--luz); margin: 0; }
+  h2 { font-size: clamp(1.8rem, 1.3rem + 2vw, 2.6rem); line-height: 1.08; font-weight: 750; font-stretch: 86%; color: var(--luz); margin: 0 0 28px; }
+  h3 { font-size: 1.3rem; line-height: 1.2; font-weight: 700; color: var(--luz); margin: 0 0 8px; }
+  p { margin: 0 0 1em; max-width: 36em; }
+
+  .passos { list-style: none; counter-reset: passo; margin: 0; padding: 0; }
+  .passos li { counter-increment: passo; display: grid; grid-template-columns: 3.2rem minmax(0, 1fr) minmax(0, 1.05fr); gap: 0 24px; align-items: start; padding: 28px 0; border-top: 1px solid var(--linha); }
+  .passos li::before { content: counter(passo); font-size: 2.4rem; line-height: 1; font-weight: 300; font-stretch: 75%; color: var(--mudo); }
+  .passos p { margin: 0; }
+  .passos img { border: 1px solid var(--linha); }
+
+  .limites { margin: 0; padding: 0; list-style: none; max-width: 42em; }
+  .limites li { padding: 14px 0; border-top: 1px solid var(--linha); }
+  .limites strong { color: var(--luz); font-weight: 650; }
+
+  pre { background: var(--tinta); color: var(--luz); margin: 0 0 1.2em; padding: 18px 20px; overflow-x: auto; border-radius: 6px; font: 400 .95rem/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
+  footer { max-width: 1040px; margin: 72px auto 0; padding: 24px clamp(20px, 5vw, 40px) 40px; border-top: 1px solid var(--linha); color: var(--mudo); font-size: 1rem; }
+  footer p { max-width: none; margin: 0 0 .4em; }
+
+  @media (max-width: 720px) {
+    .palco { width: 100%; }
+    .passos li { grid-template-columns: 2.4rem minmax(0, 1fr); }
+    .passos img { grid-column: 2; margin-top: 14px; }
+    .imagem-miolo { grid-template-columns: 1fr 28%; }
+    h1 { font-size: 7cqw; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <section class="abertura">
+    <div class="palco" id="palco">
+      <div id="tela">
+        <div class="imagem" id="imagem">
+          <div class="imagem-miolo">
+            <h1>Mudou o projetor de lugar? Aponte o celular e ele se ajusta.</h1>
+            <svg class="estrela" id="estrela" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
+          </div>
+        </div>
+        <div id="pontos" aria-hidden="true"></div>
+      </div>
+    </div>
+    <div class="comandos">
+      <button class="botao cheio" id="ajustar" type="button">Ajustar</button>
+      <a class="botao vazio" href="https://github.com/luiz-claudio-rj/auto-ajuste-projetor">Ver no GitHub</a>
+      <div id="estado" role="status">Arraste os cantos para entortar a imagem.</div>
+    </div>
+  </section>
+
+  <section class="bloco">
+    <p class="abre">O TD95 Pro só tem keystone manual, canto por canto, e foco pelo controle remoto. O Auto Ajuste usa a câmera do seu celular como olho do projetor e faz os dois ajustes para você.</p>
+  </section>
+
+  <section class="bloco">
+    <h2>Como funciona</h2>
+    <ol class="passos">
+      <li>
+        <div><h3>Conecte o celular</h3><p>Abra o app no projetor. Escaneie o QR Code ou digite o endereço e o código que aparecem na tela.</p></div>
+      </li>
+      <li>
+        <div><h3>Endireite a imagem</h3><p>O projetor mostra 15 pontos. A câmera calcula a inclinação da imagem na parede, e o app aplica o maior retângulo 16:9 nivelado. Com o celular firme, a medição leva cerca de um segundo.</p></div>
+        <img src="img/pontos.png" width="1000" height="562" alt="Tela preta com 15 pontos brancos em cinco colunas e três linhas" loading="lazy">
+      </li>
+      <li>
+        <div><h3>Acerte o foco</h3><p>O projetor mostra um padrão fino com estrela e texto pequeno. O motor da lente passa pelas posições, e o app para na mais nítida.</p></div>
+        <img src="img/padrao-foco.png" width="1000" height="562" alt="Padrão de foco com quadriculado, estrela radial e texto em vários tamanhos, com barra de progresso embaixo" loading="lazy">
+      </li>
+    </ol>
+  </section>
+
+  <section class="bloco">
+    <h2>Fica tudo na sua casa</h2>
+    <p>O celular fala direto com o projetor pelo Wi-Fi. Não há nuvem, conta nem app para baixar na loja: a página da câmera vem do próprio projetor. A imagem da câmera é processada no celular.</p>
+    <p>Se a correção do keystone deixar a imagem pior, o app volta sozinho aos cantos anteriores. Para desfazer o keystone e o foco, toque em Desfazer.</p>
+  </section>
+
+  <section class="bloco">
+    <h2>Antes de instalar</h2>
+    <ul class="limites">
+      <li><strong>É para o TD95 Pro.</strong> Foi feito e testado em um único aparelho e usa um serviço interno do firmware. Outros projetores provavelmente não vão funcionar.</li>
+      <li><strong>Ainda está em teste.</strong> O keystone foi testado no iPhone, e o foco, no Android. A trava do foco da câmera do iPhone ainda não foi confirmada.</li>
+      <li><strong>Fique de frente para a parede.</strong> O app considera reto o que a câmera vê. De lado, a imagem fica retangular só daquele ponto de vista.</li>
+      <li><strong>Precisa de computador na instalação.</strong> Não existe APK pronto, porque o certificado é gerado para o IP do seu projetor.</li>
+    </ul>
+  </section>
+
+  <section class="bloco">
+    <h2>Instalar</h2>
+    <p>Com ADB ativado no projetor, Android SDK e JDK no computador:</p>
+<pre><code>git clone https://github.com/luiz-claudio-rj/auto-ajuste-projetor
+cd auto-ajuste-projetor
+adb connect &lt;ip-do-projetor&gt;:5555
+certs/gerar.sh &lt;ip-do-projetor&gt;
+./build.sh install</code></pre>
+    <p>Reserve o IP do projetor no roteador. Os detalhes do certificado e da instalação na Tela de Início do iPhone estão no <a href="https://github.com/luiz-claudio-rj/auto-ajuste-projetor#readme">README</a>.</p>
+  </section>
+</main>
+
+<footer>
+  <p>Código aberto sob licença MIT. Sem vínculo com o fabricante do projetor. Use por sua conta e risco.</p>
+  <p><a href="https://github.com/luiz-claudio-rj/auto-ajuste-projetor">luiz-claudio-rj/auto-ajuste-projetor</a></p>
+</footer>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const palco = $('palco'), tela = $('tela'), imagem = $('imagem'), pontos = $('pontos'), estado = $('estado'), ajustar = $('ajustar');
+  const calmo = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const espera = ms => new Promise(r => setTimeout(r, ms));
+
+  // estrela de Siemens, a mesma ideia do padrão de foco do app
+  { let d = ''; const n = 36, R = 98;
+    for (let i = 0; i < n; i++) {
+      const a = i * 2 * Math.PI / n, b = a + Math.PI / n;
+      d += `M0 0L${(R * Math.cos(a)).toFixed(2)} ${(R * Math.sin(a)).toFixed(2)}A${R} ${R} 0 0 1 ${(R * Math.cos(b)).toFixed(2)} ${(R * Math.sin(b)).toFixed(2)}Z`;
+    }
+    $('estrela').innerHTML = `<path d="${d}" fill="#15171A"/>`;
+  }
+  for (const y of [12, 50, 88]) for (const x of [10, 30, 50, 70, 90]) {
+    const p = document.createElement('i'); p.style.left = x + '%'; p.style.top = y + '%'; pontos.append(p);
+  }
+
+  // cantos em frações da imagem reta: sobrevivem ao redimensionamento
+  const reta = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const torta = [[.07, .015], [.97, .19], [1.02, .985], [.015, .93]];
+  let cantos = (calmo ? reta : torta).map(p => p.slice());
+
+  const nomes = ['superior esquerdo', 'superior direito', 'inferior direito', 'inferior esquerdo'];
+  const alcas = cantos.map((_, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'canto'; b.setAttribute('aria-label', 'Mover canto ' + nomes[i] + ' com as setas');
+    palco.append(b); return b;
+  });
+
+  // homografia do retângulo para os quatro cantos: a mesma conta do app, em matrix3d
+  function resolve(A, b) {
+    const n = b.length, M = A.map((l, i) => [...l, b[i]]);
+    for (let c = 0; c < n; c++) {
+      let p = c;
+      for (let l = c + 1; l < n; l++) if (Math.abs(M[l][c]) > Math.abs(M[p][c])) p = l;
+      [M[c], M[p]] = [M[p], M[c]];
+      for (let l = 0; l < n; l++) if (l !== c) { const f = M[l][c] / M[c][c]; for (let k = c; k <= n; k++) M[l][k] -= f * M[c][k]; }
+    }
+    return M.map((l, i) => l[n] / l[i]);
+  }
+  function desenha() {
+    const w = tela.offsetWidth, h = tela.offsetHeight, ox = tela.offsetLeft, oy = tela.offsetTop;
+    const de = [[0, 0], [w, 0], [w, h], [0, h]], para = cantos.map(([x, y]) => [x * w, y * h]), A = [], b = [];
+    de.forEach(([x, y], i) => {
+      const [u, v] = para[i];
+      A.push([x, y, 1, 0, 0, 0, -u * x, -u * y], [0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(u, v);
+    });
+    const m = resolve(A, b);
+    tela.style.transform = `matrix3d(${m[0]},${m[3]},0,${m[6]},${m[1]},${m[4]},0,${m[7]},0,0,1,0,${m[2]},${m[5]},0,1)`;
+    alcas.forEach((a, i) => { a.style.left = ox + para[i][0] + 'px'; a.style.top = oy + para[i][1] + 'px'; });
+  }
+  function foco(borrao) {
+    imagem.style.filter = borrao > 0.02 ? `blur(${(borrao * palco.clientWidth / 900).toFixed(2)}px)` : 'none';
+    imagem.style.setProperty('--franja', (borrao * .055).toFixed(3));
+  }
+  const limita = (v, a, b) => Math.min(b, Math.max(a, v));
+  function move(i, x, y) { cantos[i] = [limita(x, -.05, 1.05), limita(y, -.05, 1.05)]; desenha(); }
+
+  let rodando = false, corrigida = calmo;
+  function entortou() {
+    if (corrigida) { corrigida = false; estado.textContent = 'Imagem torta. Toque em Ajustar.'; }
+  }
+  alcas.forEach((a, i) => {
+    a.addEventListener('pointerdown', e => { if (rodando) return; a.setPointerCapture(e.pointerId); a.dataset.ativo = '1'; e.preventDefault(); a.focus(); });
+    a.addEventListener('pointermove', e => {
+      if (!a.dataset.ativo) return;
+      const r = tela.offsetParent.getBoundingClientRect(), w = tela.offsetWidth, h = tela.offsetHeight;
+      move(i, (e.clientX - r.left - tela.offsetLeft) / w, (e.clientY - r.top - tela.offsetTop) / h); entortou();
+    });
+    const solta = () => delete a.dataset.ativo;
+    a.addEventListener('pointerup', solta); a.addEventListener('pointercancel', solta);
+    a.addEventListener('keydown', e => {
+      const passo = { ArrowLeft: [-.012, 0], ArrowRight: [.012, 0], ArrowUp: [0, -.012], ArrowDown: [0, .012] }[e.key];
+      if (!passo || rodando) return;
+      e.preventDefault(); move(i, cantos[i][0] + passo[0], cantos[i][1] + passo[1]); entortou();
+    });
+  });
+
+  function anima(ms, passo) {
+    return new Promise(fim => {
+      const t0 = performance.now();
+      const quadro = t => { const f = Math.min(1, (t - t0) / ms); passo(f); f < 1 ? requestAnimationFrame(quadro) : fim(); };
+      requestAnimationFrame(quadro);
+    });
+  }
+  const suave = f => 1 - Math.pow(1 - f, 3);
+
+  async function roda() {
+    if (rodando) return;
+    rodando = true; ajustar.disabled = true;
+    const de = cantos.map(p => p.slice());
+    if (calmo) {
+      cantos = reta.map(p => p.slice()); desenha(); foco(0);
+    } else {
+      estado.textContent = 'Medindo 15 pontos';
+      pontos.style.opacity = 1;
+      await espera(950);
+      estado.textContent = 'Corrigindo o keystone';
+      await anima(750, f => { const k = suave(f); cantos = de.map((p, i) => [p[0] + (reta[i][0] - p[0]) * k, p[1] + (reta[i][1] - p[1]) * k]); desenha(); });
+      await espera(180);
+      pontos.style.opacity = 0;
+      estado.textContent = 'Ajustando o foco';
+      const varredura = [5, 7, 3, 4.5, 1.4, 2.2, 0];     // a lente passa do ponto e volta, como no projetor
+      await anima(1500, f => {
+        const p = f * (varredura.length - 1), i = Math.min(varredura.length - 2, Math.floor(p));
+        foco(varredura[i] + (varredura[i + 1] - varredura[i]) * (p - i));
+      });
+      foco(0);
+    }
+    corrigida = true; rodando = false; ajustar.disabled = false;
+    estado.textContent = 'Pronto. Imagem reta e nítida. Arraste um canto para testar de novo.';
+  }
+  ajustar.addEventListener('click', roda);
+  addEventListener('resize', desenha);
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(desenha);
+
+  desenha();
+  if (!calmo) { foco(5); espera(1100).then(roda); }
+})();
+</script>
+</body>
+</html>
