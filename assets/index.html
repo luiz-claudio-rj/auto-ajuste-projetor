@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Auto Ajuste">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>Auto Ajuste</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #000;
+    --fg: #ededed;
+    --muted: #a1a1a1;
+    --faint: #5f5f5f;
+    --line: rgba(255, 255, 255, .14);
+    --glass: rgba(0, 0, 0, .55);
+    --ok: #4ade80;
+    --bad: #f87171;
+    --warn: #fbbf24;
+    --r: 10px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 15px/1.45 var(--font);
+               font-feature-settings: "tnum" 1; -webkit-font-smoothing: antialiased; }
+  button { font: 500 14px/1 var(--font); color: var(--fg); background: transparent; border: 1px solid var(--line);
+           border-radius: 8px; height: 40px; padding: 0 14px; cursor: pointer; transition: background .15s, border-color .15s, opacity .15s; }
+  button:hover { border-color: rgba(255, 255, 255, .3); }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  button:disabled { opacity: .35; pointer-events: none; }
+  button.primary { background: var(--fg); color: #000; border-color: var(--fg); font-weight: 600; }
+  button.danger { color: var(--bad); border-color: rgba(248, 113, 113, .35); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); margin-right: 8px; vertical-align: 1px; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px rgba(74, 222, 128, .15); }
+  .dot.bad { background: var(--bad); }
+
+  /* ------------------------------------------------ tela inicial */
+  #intro { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 32px 24px; }
+  #intro .box { width: 100%; max-width: 380px; }
+  #intro h1 { font-size: 28px; font-weight: 600; letter-spacing: -.02em; margin: 0 0 8px; }
+  #intro p { color: var(--muted); margin: 0 0 28px; }
+  .checks { border: 1px solid var(--line); border-radius: var(--r); margin-bottom: 20px; }
+  .checks div { display: flex; justify-content: space-between; padding: 11px 14px; font-size: 14px; }
+  .checks div + div { border-top: 1px solid var(--line); }
+  .checks span:first-child { color: var(--muted); }
+  #start { width: 100%; height: 46px; font-size: 15px; }
+  #intro .fine { color: var(--faint); font-size: 13px; margin-top: 14px; }
+
+  /* ------------------------------------------------ câmera em tela cheia */
+  #live { position: fixed; top: 0; left: 0; width: 100%; height: 100dvh; display: none; background: #000; overflow: hidden; }
+  body.live #live { display: block; }
+  /* iPhone não tem tela cheia para páginas: deixar a página rolar é o que faz o Safari recolher as barras */
+  #scrollSpace { display: none; }
+  body.live.ios { height: auto; }
+  body.live.ios #scrollSpace { display: block; height: calc(100lvh + 200px); }
+  body.live #intro { display: none; }
+  #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
+
+  /* visor: cantoneiras exatamente sobre a região medida */
+  #reticle { position: absolute; z-index: 2; pointer-events: none; transition: border-color .2s; }
+  #reticle i { position: absolute; width: 24px; height: 24px; border: 3px solid #fff; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 2px rgba(0,0,0,.7)); }
+  #reticle i:nth-child(1) { left: -1px; top: -1px; border-right: 0; border-bottom: 0; border-top-left-radius: 6px; }
+  #reticle i:nth-child(2) { right: -1px; top: -1px; border-left: 0; border-bottom: 0; border-top-right-radius: 6px; }
+  #reticle i:nth-child(3) { right: -1px; bottom: -1px; border-left: 0; border-top: 0; border-bottom-right-radius: 6px; }
+  #reticle i:nth-child(4) { left: -1px; bottom: -1px; border-right: 0; border-top: 0; border-bottom-left-radius: 6px; }
+  #reticle.busy i { border-color: var(--warn); }
+  #reticle.done i { border-color: var(--ok); }
+  #meter { position: absolute; left: 50%; top: -44px; transform: translateX(-50%); width: min(240px, 100%); display: flex; align-items: center; gap: 10px;
+           padding: 7px 12px; border-radius: 999px; background: var(--glass); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border: 1px solid var(--line); }
+  #meter .track { flex: 1; height: 3px; background: rgba(255, 255, 255, .18); border-radius: 3px; overflow: hidden; }
+  #meter .fill { height: 100%; width: 0; background: #fff; border-radius: 3px; transition: width .25s ease-out; }
+  #sharp { font-size: 13px; font-weight: 500; min-width: 46px; text-align: right; }
+
+  #countdown { position: absolute; inset: 0; z-index: 4; display: none; align-items: center; justify-content: center;
+               font-size: 120px; font-weight: 600; letter-spacing: -.04em; color: #fff; text-shadow: 0 4px 30px rgba(0, 0, 0, .6); pointer-events: none; }
+
+  .glass { background: var(--glass); -webkit-backdrop-filter: blur(16px) saturate(140%); backdrop-filter: blur(16px) saturate(140%);
+           border: 1px solid var(--line); }
+  #top { position: absolute; z-index: 3; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left));
+         right: max(12px, env(safe-area-inset-right)); display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; pointer-events: none; }
+  #top > * { pointer-events: auto; }
+  #pill { border-radius: 999px; padding: 8px 14px; font-size: 13px; display: flex; gap: 14px; align-items: center; }
+  #pill b { font-weight: 500; }
+  #pill .k { color: var(--muted); margin-right: 5px; }
+  #detailsBtn { height: 34px; border-radius: 999px; font-size: 13px; }
+
+  #bottom { position: absolute; z-index: 3; left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right));
+            bottom: max(12px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; align-items: center; }
+  #status { max-width: min(640px, 100%); border-radius: 999px; padding: 7px 14px; font-size: 13px; color: var(--fg); display: none; text-align: center; }
+  #status.show { display: block; }
+  #status.ok { color: var(--ok); } #status.bad { color: var(--bad); } #status.warn { color: var(--warn); }
+  #bar { border-radius: 12px; padding: 6px; display: flex; gap: 6px; max-width: 100%; overflow-x: auto; }
+  #bar button { border-color: transparent; white-space: nowrap; }
+  #bar button:not(.primary):hover { background: rgba(255, 255, 255, .08); }
+  #bar .sep { width: 1px; background: var(--line); margin: 6px 2px; flex: none; }
+  #all { padding: 0 18px; }
+
+  #zoom { position: absolute; z-index: 3; right: max(12px, env(safe-area-inset-right)); top: 50%; transform: translateY(-50%);
+          width: 48px; padding: 4px; border-radius: 12px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  #zoom button { width: 40px; height: 36px; padding: 0; border-color: transparent; font-size: 20px; }
+  #zoom button:hover { background: rgba(255, 255, 255, .08); }
+  #zoom #lens { font-size: 13px; display: none; }
+  #zoom #lens.on { background: var(--fg); color: #000; }
+  #zoomVal { font-size: 12px; font-weight: 500; line-height: 20px; }
+
+  /* ------------------------------------------------ gaveta de detalhes */
+  #sheet { position: absolute; z-index: 5; top: 0; right: 0; bottom: 0; width: min(380px, 92vw); padding: 16px; padding-right: max(16px, env(safe-area-inset-right));
+           overflow-y: auto; transform: translateX(105%); transition: transform .25s ease; border-width: 0 0 0 1px; border-radius: 0; }
+  body.details #sheet { transform: none; }
+  #sheet h3 { font-size: 14px; font-weight: 600; margin: 18px 0 8px; }
+  #sheet h3:first-of-type { margin-top: 4px; }
+  #sheet .head { display: flex; justify-content: space-between; align-items: center; }
+  #sheet canvas { width: 100%; height: 140px; display: block; border: 1px solid var(--line); border-radius: 8px; }
+  #sheet .legend { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; padding: 3px; gap: 2px; }
+  .seg label { padding: 6px 12px; border-radius: 6px; font-size: 13px; color: var(--muted); cursor: pointer; }
+  .seg input { display: none; }
+  .seg label:has(input:checked) { background: var(--fg); color: #000; }
+  .modes { display: flex; gap: 6px; flex-wrap: wrap; }
+  .modes button { height: 32px; font-size: 13px; }
+  .install { color: var(--muted); font-size: 13px; }
+  .install a { color: var(--fg); }
+  .install ol { padding-left: 18px; margin: 8px 0 0; }
+  #log { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); white-space: pre-wrap; max-height: 200px; overflow: auto;
+         border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<!-- ======================================================== antes da câmera -->
+<main id="intro">
+  <div class="box">
+    <h1>Auto Ajuste</h1>
+    <p>Aponte a câmera para a projeção. O app corrige o keystone e o foco sozinho.</p>
+    <div class="checks">
+      <div><span>Conexão segura</span><b id="secure">…</b></div>
+      <div><span>Câmera</span><b id="camapi">…</b></div>
+      <div><span>Projetor</span><b id="proj">conectando…</b></div>
+    </div>
+    <button id="start" class="primary">Abrir câmera</button>
+    <div class="fine">Segure o celular deitado, de onde você costuma assistir.</div>
+  </div>
+</main>
+
+<!-- ======================================================== câmera em tela cheia -->
+<section id="live">
+  <video id="video" playsinline muted autoplay></video>
+
+  <div id="reticle"><i></i><i></i><i></i><i></i>
+    <div id="meter"><div class="track"><div class="fill" id="fill"></div></div><span id="sharp">—</span></div>
+  </div>
+  <div id="countdown"></div>
+
+  <div id="top">
+    <div id="pill" class="glass">
+      <span><span class="dot" id="conn"></span>Projetor</span>
+      <span><span class="k">Lente</span><b id="pos">—</b></span>
+      <span><span class="k">Nível</span><b id="level">—</b></span>
+    </div>
+    <button id="detailsBtn" class="glass">Detalhes</button>
+  </div>
+
+  <div id="zoom" class="glass">
+    <button id="zoomIn" aria-label="Aproximar">+</button>
+    <span id="zoomVal" aria-live="polite">1,0×</span>
+    <button id="zoomOut" aria-label="Afastar">−</button>
+    <button id="lens" aria-label="Lente grande-angular">0,5×</button>
+  </div>
+
+  <div id="bottom">
+    <div id="status" class="glass"></div>
+    <div id="bar" class="glass">
+      <button id="all" class="primary" disabled>Ajustar tudo</button>
+      <button id="ks" disabled>Keystone</button>
+      <button id="af" disabled>Foco</button>
+      <span class="sep"></span>
+      <button id="undo" disabled>Desfazer</button>
+      <button id="abort" class="danger" disabled>Parar</button>
+    </div>
+  </div>
+
+  <aside id="sheet" class="glass">
+    <div class="head"><h3>Detalhes</h3><button id="closeSheet" style="height:30px">Fechar</button></div>
+
+    <h3>OK do controle</h3>
+    <div class="seg">
+      <label><input type="radio" name="okact" value="all">Ajustar tudo</label>
+      <label><input type="radio" name="okact" value="ks">Keystone</label>
+      <label><input type="radio" name="okact" value="af">Foco</label>
+    </div>
+
+    <h3>Keystone</h3>
+    <canvas id="kschart"></canvas>
+    <div class="legend">Cinza: área que o projetor alcança. Azul: imagem atual. Verde: alvo.</div>
+
+    <h3>Foco</h3>
+    <canvas id="chart"></canvas>
+    <div class="legend">Nitidez por posição da lente. Amarelo: início. Verde: final.</div>
+
+    <h3>Projetar</h3>
+    <div class="modes">
+      <button data-m="CHECKER">Quadriculado</button>
+      <button data-m="DOTS">Pontos</button>
+      <button data-m="WHITE">Branco</button>
+      <button data-m="BLACK">Preto</button>
+      <button data-m="QR">QR Code</button>
+    </div>
+
+    <div id="installBox">
+      <h3>Instalar como app no iPhone</h3>
+      <div class="install">
+      <a href="/ca.crt">Baixar o certificado do projetor</a>
+      <ol>
+        <li>Abra Ajustes, toque em Perfil Baixado e instale.</li>
+        <li>Em Ajustes, Geral, Sobre, Ajustes de Confiança de Certificados, ative Projetor TD95 Pro Auto Ajuste.</li>
+        <li>Volte ao Safari, toque em Compartilhar e em Adicionar à Tela de Início.</li>
+      </ol>
+      </div>
+    </div>
+
+    <h3>Registro</h3>
+    <div id="log"></div>
+  </aside>
+</section>
+
+<div id="scrollSpace"></div>
+<canvas id="cv" style="display:none"></canvas>
+
+<script>/*KEYSTONE_JS*/</script>
+<script>
+const T = new URLSearchParams(location.search).get('t') || '';
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const logEl = $('log');
+function log(msg) { logEl.textContent = new Date().toLocaleTimeString() + '  ' + msg + '\n' + logEl.textContent; }
+function showPos(p) { $('pos').textContent = p; }
+
+async function api(path, body) {
+  const r = await fetch(path + (path.includes('?') ? '&' : '?') + 't=' + T, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: 'no-store'
+  });
+  if (!r.ok) throw new Error(r.status + ' ' + await r.text());
+  return r.json();
+}
+
+// ---------------------------------------------------------------- estado inicial
+const secure = window.isSecureContext === true;
+const hasCam = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+function mark(id, ok, yes, no) { $(id).innerHTML = '<span class="dot ' + (ok ? 'ok' : 'bad') + '"></span>' + (ok ? yes : no); }
+mark('secure', secure, 'ativa', 'inativa');
+mark('camapi', hasCam, 'disponível', 'indisponível');
+if (!hasCam) $('start').disabled = true;
+
+api('/api/hello', { secure, hasCam, ua: navigator.userAgent })
+  .then(() => { mark('proj', true, 'conectado', ''); $('conn').className = 'dot ok'; log('hello ok'); localStorage.setItem('code', T); return api('/api/motor'); })
+  .then(m => showPos(m.pos))
+  .catch(e => { mark('proj', false, '', 'sem resposta'); $('conn').className = 'dot bad'; log('hello: ' + e.message); });
+
+document.querySelectorAll('button[data-m]').forEach(b => b.onclick = () =>
+  api('/api/mode?m=' + b.dataset.m, {}).then(r => log('projetando ' + r.mode)).catch(e => log('modo: ' + e.message)));
+$('detailsBtn').onclick = () => document.body.classList.toggle('details');
+$('closeSheet').onclick = () => document.body.classList.remove('details');
+
+// ---------------------------------------------------------------- nitidez (região central do quadro: 40% x 40%)
+const ROI = { x: 0.3, y: 0.3, w: 0.4, h: 0.4 };
+const zoom = { hw: false, cur: 1, min: 1, max: 4, step: 0 };
+const video = $('video'), cv = $('cv'), ctx = cv.getContext('2d', { willReadFrequently: true });
+let frameCount = 0;
+function sharpness() {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw) return null;
+  // no zoom digital a câmera entrega o quadro inteiro: a região medida encolhe para continuar sob o visor
+  const dz = zoom.hw ? 1 : zoom.cur, sw = vw * ROI.w / dz, sh = vh * ROI.h / dz, sx = (vw - sw) / 2, sy = (vh - sh) / 2;
+  // resolução real da câmera (sem reduzir: o detalhe fino é justamente o que separa "quase" de "no ponto")
+  const W = Math.min(960, Math.round(sw)), H = Math.round(W * sh / sw);
+  cv.width = W; cv.height = H;
+  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  const g = new Float32Array(W * H);
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+  let sum = 0, sum2 = 0, n = 0, bright = 0;
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x;
+    const lap = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - W] - g[i + W];
+    sum += lap; sum2 += lap * lap; n++; bright += g[i];
+  }
+  const mean = sum / n, mb = bright / n;
+  // variância do Laplaciano normalizada pelo brilho médio: não muda se a câmera ajustar a exposição
+  return 1e4 * (sum2 / n - mean * mean) / (mb * mb + 1);
+}
+
+// ---- trava o foco da câmera do celular durante a varredura (senão ela refoca junto e confunde a medida) ----
+let camTrack = null, camFocusFixed = false;
+async function lockCamFocus() {
+  try {
+    const c = camTrack.getCapabilities ? camTrack.getCapabilities() : {}, st = camTrack.getSettings();
+    if (c.focusMode && c.focusMode.includes('manual') && c.focusDistance && st.focusDistance != null) {
+      await camTrack.applyConstraints({ advanced: [{ focusMode: 'manual', focusDistance: st.focusDistance }] });
+      return 'travado (' + st.focusDistance.toFixed(2) + ' m)';
+    }
+    if (c.focusMode && c.focusMode.includes('single-shot')) {
+      await camTrack.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] });
+      return 'travado (single-shot)';
+    }
+    // iPhone: o Safari não tem focusMode, mas fixar a distância prende a lente onde ela está
+    if (c.focusDistance && st.focusDistance != null) {
+      await camTrack.applyConstraints({ advanced: [{ focusDistance: st.focusDistance }] });
+      camFocusFixed = true;
+      return 'travado (distância ' + st.focusDistance + ')';
+    }
+    return 'sem controle de foco neste navegador';
+  } catch (e) { return 'não travou: ' + e.message; }
+}
+async function unlockCamFocus() {
+  try {
+    if (camFocusFixed) {                 // sem focusMode não há como pedir "automático": reabrir a câmera devolve o foco a ela
+      camFocusFixed = false;
+      const z = zoom.cur;
+      await openCam(wideOn ? wideCam.deviceId : null);
+      if (zoom.hw) await setZoom(z);
+      placeReticle();
+      return;
+    }
+    const c = camTrack.getCapabilities ? camTrack.getCapabilities() : {};
+    if (c.focusMode && c.focusMode.includes('continuous')) await camTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+  } catch (e) { /* ok */ }
+}
+
+/** Posiciona o visor sobre a região medida, considerando o recorte do object-fit: cover. */
+function placeReticle() {
+  const vw = video.videoWidth, vh = video.videoHeight, W = $('live').clientWidth, H = $('live').clientHeight;
+  if (!vw) return;
+  const k = Math.max(W / vw, H / vh), dw = vw * k, dh = vh * k, ox = (W - dw) / 2, oy = (H - dh) / 2;
+  const r = $('reticle').style;
+  r.left = (ox + dw * ROI.x) + 'px'; r.top = (oy + dh * ROI.y) + 'px';
+  r.width = (dw * ROI.w) + 'px'; r.height = (dh * ROI.h) + 'px';
+}
+/** Faz a tela da câmera ocupar exatamente a área visível, que muda quando o Safari mostra ou recolhe as barras. */
+function syncViewport() {
+  const vv = window.visualViewport;
+  if (vv && Math.abs(vv.scale - 1) < 0.01) {
+    const s = $('live').style;
+    s.top = vv.offsetTop + 'px'; s.left = vv.offsetLeft + 'px'; s.width = vv.width + 'px'; s.height = vv.height + 'px';
+  }
+  placeReticle();
+}
+if (window.visualViewport) { visualViewport.addEventListener('resize', syncViewport); visualViewport.addEventListener('scroll', syncViewport); }
+let diagTimer = null;
+function diag(tag) {
+  clearTimeout(diagTimer);
+  diagTimer = setTimeout(async () => {
+    const box = id => { const b = $(id).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round).join(','); };
+    const vv = window.visualViewport || {}, st = camTrack ? camTrack.getSettings() : {};
+    const caps = camTrack && camTrack.getCapabilities ? camTrack.getCapabilities() : {};
+    let cams = [];
+    try { cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput').map(d => d.label); } catch (e) {}
+    api('/api/diag', { tag, inner: [innerWidth, innerHeight], vv: [vv.width, vv.height, vv.offsetTop, vv.scale], scrollY, screen: [screen.width, screen.height],
+      angle: screen.orientation ? screen.orientation.angle : window.orientation, roll: KS.levelFrame().roll, frame: [video.videoWidth, video.videoHeight],
+      live: box('live'), reticle: box('reticle'), top: box('top'), bar: box('bar'), zoomCap: caps.zoom || null, zoomSet: st.zoom, capKeys: Object.keys(caps), cams }).catch(() => {});
+  }, 600);
+}
+addEventListener('resize', () => { syncViewport(); drawChart(); diag('resize'); });
+video.addEventListener('loadedmetadata', placeReticle);
+video.addEventListener('resize', () => { placeReticle(); diag('vídeo'); });   // ao girar, o iPhone troca o tamanho do vídeo depois do resize da janela
+
+const hasRVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+function onFrame() { frameCount++; video.requestVideoFrameCallback(onFrame); }
+async function waitFrames(n) {
+  if (!hasRVFC) return sleep(n * 40);
+  const target = frameCount + n, t0 = performance.now();
+  while (frameCount < target && performance.now() - t0 < 1500) await sleep(8);
+}
+/** Mediana de n quadros novos, descartando `skip` quadros antes. */
+async function measure(n = 3, skip = 3) {
+  await waitFrames(skip);
+  const v = [];
+  for (let i = 0; i < n; i++) { await waitFrames(1); const s = sharpness(); if (s !== null) v.push(s); }
+  v.sort((a, b) => a - b);
+  return v.length ? v[Math.floor(v.length / 2)] : 0;
+}
+
+let ema = null, liveBusy = false, afRunning = false, peak = 1;
+function showSharp(s) {
+  peak = Math.max(peak * 0.998, s);
+  $('sharp').textContent = Math.round(s).toLocaleString('pt-BR');
+  $('fill').style.width = Math.min(100, 100 * Math.sqrt(s / peak)) + '%';
+}
+function liveLoop() {
+  const s = sharpness();
+  if (s !== null) {
+    ema = ema === null ? s : ema * 0.6 + s * 0.4;
+    showSharp(ema);
+    if (!afRunning && !liveBusy) {
+      liveBusy = true;
+      api('/api/metric', { sharp: +ema.toFixed(1) }).catch(e => log('metric: ' + e.message)).finally(() => liveBusy = false);
+    }
+  }
+  setTimeout(liveLoop, 300);
+}
+
+// ---------------------------------------------------------------- câmera e zoom
+async function openCam(deviceId) {
+  if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop());   // iPhone só mantém uma câmera aberta
+  const where = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } };
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...where, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  video.srcObject = stream;
+  await video.play();
+  camTrack = stream.getVideoTracks()[0];
+  const st = camTrack.getSettings();
+  log('câmera ' + st.width + 'x' + st.height + ' @' + (st.frameRate || '?') + 'fps');
+  setupZoom();
+}
+function setupZoom() {
+  const z = (camTrack.getCapabilities ? camTrack.getCapabilities() : {}).zoom;
+  zoom.hw = !!(z && z.max > z.min);
+  zoom.min = zoom.hw ? z.min : 1; zoom.max = zoom.hw ? Math.min(z.max, 10) : 4; zoom.step = zoom.hw ? z.step || 0 : 0;
+  zoom.cur = zoom.hw ? camTrack.getSettings().zoom || z.min : 1;
+  video.style.transform = '';
+  showZoom();
+  log('zoom: ' + (zoom.hw ? 'da câmera, ' + zoom.min + ' a ' + zoom.max : 'digital, até 4×'));
+}
+function showZoom() {
+  $('zoomVal').textContent = zoom.cur.toFixed(1).replace('.', ',') + '×';
+  $('zoomOut').disabled = zoom.cur <= zoom.min + 0.001; $('zoomIn').disabled = zoom.cur >= zoom.max - 0.001;
+}
+async function setZoom(v) {
+  if (afRunning || counting) return;
+  v = Math.min(zoom.max, Math.max(zoom.min, v));
+  if (zoom.step) v = Math.round(v / zoom.step) * zoom.step;
+  try {
+    if (zoom.hw) await camTrack.applyConstraints({ advanced: [{ zoom: v }] });
+    else video.style.transform = v > 1 ? 'scale(' + v + ')' : '';
+    zoom.cur = v; ema = null; peak = 1; showZoom();
+  } catch (e) { log('zoom: ' + e.message); }
+}
+$('zoomIn').onclick = () => setZoom(zoom.cur * 1.25);
+$('zoomOut').onclick = () => setZoom(zoom.cur / 1.25);
+
+let wideCam = null, wideOn = false;
+async function findWideCam() {
+  const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  wideCam = cams.find(d => /ultra/i.test(d.label) && !/front|frontal/i.test(d.label)) || null;
+  $('lens').style.display = wideCam ? 'block' : 'none';
+}
+$('lens').onclick = async () => {
+  if (afRunning || counting) return;
+  $('lens').disabled = true;
+  try {
+    await openCam(wideOn ? null : wideCam.deviceId);
+    wideOn = !wideOn;
+  } catch (e) {
+    log('lente: ' + e.message); wideOn = false;
+    await openCam(null);
+  } finally {
+    $('lens').classList.toggle('on', wideOn); $('lens').disabled = false; placeReticle();
+  }
+};
+
+const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const isIPhone = /iPhone|iPod/.test(navigator.userAgent) && !installed;   // no app instalado não há barra do Safari
+if (installed) $('installBox').style.display = 'none';
+const aimHint = 'Mire nas cantoneiras e toque em Ajustar tudo, ou aperte OK no controle';
+
+$('start').onclick = async () => {
+  KS.enableMotion().then(ok => log(ok ? 'acelerômetro ativo' : 'acelerômetro indisponível — sem nivelamento'));
+  try {
+    await openCam(null);
+    if (hasRVFC) video.requestVideoFrameCallback(onFrame);
+    await findWideCam().catch(e => log('lentes: ' + e.message));
+    document.body.classList.add('live');
+    if (isIPhone) document.body.classList.add('ios');
+    try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (e) { /* iPhone: não suportado */ }
+    syncViewport();
+    diag('início');
+    ['af', 'ks', 'all'].forEach(id => $(id).disabled = false);
+    keepAwake();
+    setInterval(() => {
+      const F = KS.levelFrame();
+      $('level').textContent = F.roll === null ? '—' : F.roll.toFixed(1).replace('.', ',') + '°';
+    }, 400);
+    liveLoop();
+    pollRemote();
+    if (isIPhone) {
+      setStatus('Deslize a tela para cima para esconder a barra do Safari');
+      addEventListener('scroll', () => { setStatus(aimHint); diag('rolou'); }, { once: true });
+    } else setStatus(aimHint);
+  } catch (e) {
+    log('câmera: ' + e.name + ' — ' + e.message);
+    $('start').textContent = 'Permita a câmera e tente de novo';
+  }
+};
+
+let wakeLock = null;
+async function keepAwake() {
+  try { if ('wakeLock' in navigator) { wakeLock = await navigator.wakeLock.request('screen'); } }
+  catch (e) { log('wakeLock: ' + e.message); }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wakeLock !== null) keepAwake(); });
+
+async function pollRemote() {
+  for (;;) {
+    await sleep(700);
+    if (afRunning || counting) continue;
+    try { const st = await api('/api/state'); if (st.afRequest) { log('OK do controle'); runAction(okAction()); } }
+    catch (e) { /* conexão oscilou; tenta de novo */ }
+  }
+}
+
+function buzz(pattern) { try { navigator.vibrate && navigator.vibrate(pattern); } catch (e) {} }
+
+// ---------------------------------------------------------------- status e visor
+let statusTimer = null, statusText = '';
+const prog = { base: 0, span: 100, pct: -1 };
+function setStatus(txt, cls, sticky) {
+  const el = $('status');
+  statusText = txt;
+  el.textContent = txt; el.className = 'glass show' + (cls ? ' ' + cls : '');
+  clearTimeout(statusTimer);
+  if (!sticky && cls === 'ok') statusTimer = setTimeout(() => el.classList.remove('show'), 8000);
+  api('/api/af', { text: txt, pct: prog.pct }).catch(() => {});
+}
+/** Avanço da etapa atual, de 0 a 1. A etapa ocupa um trecho da barra (no "Ajustar tudo", metade para cada uma). */
+function tick(f) {
+  prog.pct = Math.round(prog.base + prog.span * Math.min(1, f));
+  api('/api/af', { text: statusText, pct: prog.pct }).catch(() => {});
+}
+function endProgress() {
+  prog.pct = -1;
+  api('/api/af', { text: statusText, pct: -1 }).catch(() => {});
+}
+function reticleState(s) { $('reticle').className = s || ''; }
+
+// ---------------------------------------------------------------- gráfico de foco
+const chart = $('chart'), cctx = chart.getContext('2d');
+let pts = [], originBefore = null, finalPos = null;
+function drawChart() {
+  const dpr = window.devicePixelRatio || 1, W = chart.clientWidth, H = chart.clientHeight;
+  if (!W) return;
+  chart.width = W * dpr; chart.height = H * dpr; cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cctx.clearRect(0, 0, W, H);
+  if (!pts.length) return;
+  const xs = pts.map(p => p.pos), ys = pts.map(p => p.s);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs); if (x1 - x0 < 20) { x0 -= 10; x1 += 10; }
+  const y1 = Math.max(...ys) * 1.08;
+  const X = v => 12 + (v - x0) / (x1 - x0) * (W - 24), Y = v => H - 18 - v / y1 * (H - 30);
+  cctx.fillStyle = '#5f5f5f'; cctx.font = '11px -apple-system, sans-serif'; cctx.fillText(x0, 6, H - 5);
+  cctx.textAlign = 'right'; cctx.fillText(x1, W - 6, H - 5); cctx.textAlign = 'left';
+  const vline = (x, color, dash) => { cctx.strokeStyle = color; cctx.setLineDash(dash ? [3, 3] : []); cctx.beginPath(); cctx.moveTo(X(x), 6); cctx.lineTo(X(x), H - 18); cctx.stroke(); cctx.setLineDash([]); };
+  if (originBefore !== null) vline(originBefore, '#fbbf24', true);
+  if (finalPos !== null) vline(finalPos, '#4ade80');
+  for (const p of pts) {
+    cctx.fillStyle = p.phase === 'f' ? '#ededed' : p.phase === 'z' ? '#4ade80' : '#5f5f5f';
+    cctx.beginPath(); cctx.arc(X(p.pos), Y(p.s), p.phase === 'z' ? 4.5 : 3, 0, 7); cctx.fill();
+  }
+}
+
+// ---------------------------------------------------------------- foco automático
+let abortFlag = false;
+const afStatus = (t, c) => setStatus(t, c);
+function checkAbort() { if (abortFlag) throw new Error('interrompido'); }
+async function moveBy(d) { const r = await api('/api/motor/move?d=' + Math.round(d), {}); showPos(r.pos); return r; }
+async function measureAt() { await sleep(120); return measure(3, 3); }
+
+async function autofocus() {
+  afRunning = true; abortFlag = false; pts = []; finalPos = null;
+  ['af', 'ks', 'all', 'undo'].forEach(id => $(id).disabled = true); $('abort').disabled = false;
+  reticleState('busy');
+  let success = false;
+  try {
+    tick(0); afStatus('Foco: preparando');
+    await api('/api/mode?m=CHECKER', {});
+    await sleep(900);                                   // câmera do celular foca no padrão novo…
+    const lockInfo = await lockCamFocus();               // …e então trava
+    log('câmera do celular: ' + lockInfo);
+    api('/api/diag', { tag: 'foco', lockInfo, cap: (camTrack.getCapabilities ? camTrack.getCapabilities() : {}).focusDistance || null, set: camTrack.getSettings().focusDistance }).catch(() => {});
+    const o = await api('/api/motor/origin', {});
+    originBefore = o.pos; let pos = o.pos; showPos(pos);
+    log('foco: origem ' + pos);
+
+    tick(0.03); afStatus('Foco: medindo ponto inicial');
+    const s0 = await measureAt();
+    pts.push({ pos, s: s0, phase: 'c' }); drawChart();
+    if (s0 < 15) throw new Error('não encontrei o quadriculado. Mire nas cantoneiras.');
+    let best = { pos, s: s0 };
+
+    const C = 25, MAXK = 16;
+    for (const dir of [+1, -1]) {
+      if (pos !== originBefore) { const r = await moveBy(originBefore - pos); pos = r.pos; }
+      let last = s0, drops = 0;
+      for (let k = 1; k <= MAXK; k++) {
+        checkAbort();
+        tick((dir > 0 ? 0.05 : 0.2) + 0.15 * k / MAXK);
+        afStatus('Foco: procurando o ponto mais nítido');
+        const r = await moveBy(dir * C); pos = r.pos;
+        const s = await measureAt();
+        pts.push({ pos, s, phase: 'c' }); drawChart();
+        if (s > best.s) best = { pos, s };
+        drops = s < last ? drops + 1 : 0; last = s;
+        if (r.limit || r.clamped) { log('foco: limite em ' + pos); break; }
+        if (drops >= 2 && s < best.s * 0.6) break;
+      }
+      if (dir > 0 && best.pos > originBefore + C && best.s > s0 * 1.3) break;
+    }
+    log('foco: grossa ' + best.pos + ' (' + best.s.toFixed(0) + ')');
+
+    const F = 4, R = C + 5;
+    tick(0.35); afStatus('Foco: refinando');
+    { const r = await moveBy((best.pos - R - 40) - pos); pos = r.pos; }
+    { const r = await moveBy((best.pos - R) - pos); pos = r.pos; }
+    const fine = [];
+    for (let target = best.pos - R; target <= best.pos + R; target += F) {
+      checkAbort();
+      tick(0.35 + 0.3 * (target - (best.pos - R)) / (2 * R));
+      if (target !== pos) { const r = await moveBy(target - pos); pos = r.pos; if (r.limit) break; }
+      const s = await measureAt();
+      fine.push({ pos, s }); pts.push({ pos, s, phase: 'f' }); drawChart();
+    }
+    const peakOf = (arr, step) => {
+      let bi = 0; arr.forEach((q, i) => { if (q.s > arr[bi].s) bi = i; });
+      let t = arr[bi].pos;
+      if (bi > 0 && bi < arr.length - 1) {
+        const a = arr[bi - 1].s, b = arr[bi].s, c = arr[bi + 1].s, den = a - 2 * b + c;
+        if (den < 0) t = Math.round(arr[bi].pos + step * 0.5 * (a - c) / den);
+      }
+      return t;
+    };
+    let target = peakOf(fine, F);
+    log('foco: refino ' + target);
+
+    // terceiro estágio: passos de 2, mediana de 5 quadros, sempre subindo
+    tick(0.65); afStatus('Foco: ajuste fino');
+    const U = 2, RU = 10, ultra = [];
+    { const r = await moveBy((target - RU - 40) - pos); pos = r.pos; }
+    { const r = await moveBy((target - RU) - pos); pos = r.pos; }
+    for (let t = target - RU; t <= target + RU; t += U) {
+      checkAbort();
+      tick(0.65 + 0.27 * (t - (target - RU)) / (2 * RU));
+      if (t !== pos) { const r = await moveBy(t - pos); pos = r.pos; if (r.limit) break; }
+      await sleep(150);
+      const s = await measure(5, 3);
+      ultra.push({ pos, s }); pts.push({ pos, s, phase: 'f' }); drawChart();
+    }
+    target = peakOf(ultra, U);
+    log('foco: pico ' + target);
+
+    tick(0.94); afStatus('Foco: posicionando a lente');
+    const g = await api('/api/motor/goto?p=' + target + '&a=40', {});
+    pos = g.pos; showPos(pos); finalPos = pos;
+    const sf = await measureAt();
+    pts.push({ pos, s: sf, phase: 'z' }); drawChart();
+    const gain = sf / s0;
+    const msg = gain >= 1.05 ? 'Foco ajustado. Nitidez +' + ((gain - 1) * 100).toFixed(0) + '%'
+              : gain > 0.95 ? 'Foco confirmado. Já estava no ponto'
+              : 'Foco ficou pior que o inicial. Toque em Desfazer';
+    success = gain > 0.95;
+    afStatus(msg, success ? 'ok' : 'warn');
+    log(msg + ' (lente ' + pos + ', ' + s0.toFixed(0) + ' → ' + sf.toFixed(0) + ')');
+    buzz(success ? [80, 60, 80] : [300]);
+  } catch (e) {
+    afStatus('Foco parado: ' + e.message, 'bad');
+    log('foco: ' + e.message); buzz([300]);
+  } finally {
+    afRunning = false;
+    unlockCamFocus();
+    reticleState(success ? 'done' : '');
+    ['af', 'ks', 'all'].forEach(id => $(id).disabled = false);
+    $('abort').disabled = true; $('undo').disabled = !(ksSaved || originBefore !== null);
+  }
+}
+
+// ---------------------------------------------------------------- disparo (botões, contagem, controle)
+let counting = false;
+const okAction = () => localStorage.getItem('okact') || 'all';
+document.querySelectorAll('input[name=okact]').forEach(r => {
+  r.checked = r.value === okAction();
+  r.onchange = () => localStorage.setItem('okact', r.value);
+});
+async function countdownThen(action) {
+  if (afRunning || counting) return;
+  counting = true;
+  const cd = $('countdown'); cd.style.display = 'flex';
+  for (let i = 3; i > 0; i--) { cd.textContent = i; buzz(30); await sleep(1000); }
+  cd.style.display = 'none'; counting = false;
+  runAction(action);
+}
+$('all').onclick = () => countdownThen('all');
+$('ks').onclick = () => countdownThen('ks');
+$('af').onclick = () => countdownThen('af');
+$('abort').onclick = () => { abortFlag = true; };
+
+// ---------------------------------------------------------------- keystone automático
+let ksSaved = false;
+const ksStatus = (t, c) => setStatus(t, c);
+const ksCtx = { api, sleep, waitFrames, checkAbort: () => checkAbort(), get video() { return video; },
+  sendFrame: c => c.toBlob(b => { if (b) fetch('/api/frame?t=' + T, { method: 'POST', body: b }).catch(() => {}); }, 'image/jpeg', 0.85),
+  report: d => api('/api/diag', { ...d, zoom: zoom.cur, quadro: [video.videoWidth, video.videoHeight] }).catch(() => {}) };
+
+async function keystoneAuto() {
+  let from = 0, to = 0.4;
+  const progress = (n, want, firm) => { ksStatus(firm ? 'Keystone: medindo ' + n + ' de ' + want : 'Segure firme…'); tick(from + (to - from) * n / want); };
+  tick(0); ksStatus('Keystone: projetando os pontos');
+  await api('/api/keystone/save', {}); ksSaved = true;
+  let m = await KS.capture(ksCtx, 6, progress);
+  log('keystone: ' + m.n + ' fotos boas em ' + m.tries + ' tentativas, variação ' + m.spread + ' px' + (m.hasGyro ? '' : ' (sem giroscópio)'));
+  const before = m.err, startCorners = m.last.ks.corners;
+  const restore = async why => {
+    await api('/api/keystone/set?c=' + startCorners.join(','), {});
+    throw new Error(why + '. O keystone anterior foi restaurado');
+  };
+  for (let it = 1; it <= 2; it++) {
+    checkAbort();
+    KS.draw($('kschart'), m.last, m.last.sol);
+    from = it === 1 ? 0.4 : 0.7; to = from + 0.3;
+    tick(from); ksStatus('Keystone: aplicando correção');
+    await api('/api/keystone/set?c=' + m.corners.join(','), {});
+    await sleep(300);
+    m = await KS.capture(ksCtx, 4, progress);
+    KS.draw($('kschart'), m.last, m.last.sol);
+    const e = m.err;
+    log('keystone ' + it + ': esquadro ' + e.maxAng.toFixed(2) + '°, inclinação ' + e.tilt.toFixed(2) + '°, proporção ' + e.aspect.toFixed(3));
+    if (e.maxAng > 15 || Math.abs(e.tilt) > 10) await restore('resultado fora do esperado');
+    if (e.maxAng < 1.2 && Math.abs(e.tilt) < 0.8) break;
+  }
+  const e = m.err;
+  if (KS.worsened(before, e)) await restore('a imagem ficaria pior (esquadro ' + before.maxAng.toFixed(1) + '° → ' + e.maxAng.toFixed(1) + '°)');
+  const msg = 'Keystone ajustado. Esquadro ' + before.maxAng.toFixed(1) + '° → ' + e.maxAng.toFixed(1) + '°';
+  ksStatus(msg, 'ok'); log(msg + ', inclinação ' + before.tilt.toFixed(1) + '° → ' + e.tilt.toFixed(1) + '°');
+  await api('/api/mode?m=CHECKER', {});
+}
+
+async function runAction(action) {
+  if (afRunning) return;
+  afRunning = true; abortFlag = false;
+  ['af', 'ks', 'all', 'undo'].forEach(id => $(id).disabled = true); $('abort').disabled = false;
+  reticleState('busy');
+  let ok = true;
+  try {
+    prog.base = 0; prog.span = action === 'all' ? 50 : 100;
+    if (action === 'ks' || action === 'all') await keystoneAuto();
+  } catch (e) {
+    ok = false;
+    ksStatus('Keystone parado: ' + e.message, 'bad'); log('keystone: ' + e.message); buzz([300]);
+    try { await api('/api/mode?m=CHECKER', {}); } catch (_) {}
+  } finally { afRunning = false; }
+  if (ok && (action === 'af' || action === 'all')) { prog.base = action === 'all' ? 50 : 0; prog.span = action === 'all' ? 50 : 100; await autofocus(); if (action === 'all') { const st = $('status'); if (st.classList.contains('ok')) setStatus('Pronto. Keystone e foco ajustados', 'ok'); } }
+  else reticleState(ok ? 'done' : '');
+  endProgress();
+  ['af', 'ks', 'all'].forEach(id => $(id).disabled = false);
+  $('abort').disabled = true; $('undo').disabled = !(ksSaved || originBefore !== null);
+  if (ok && action === 'ks') buzz([80, 60, 80]);
+}
+
+$('undo').onclick = async () => {
+  $('undo').disabled = true;
+  try {
+    if (ksSaved) await api('/api/keystone/undo', {});
+    if (originBefore !== null) {
+      const g = await api('/api/motor/goto?p=' + originBefore + '&a=40', {});
+      showPos(g.pos); finalPos = g.pos; drawChart();
+    }
+    setStatus('Desfeito. Keystone e foco como antes do ajuste', 'ok');
+    reticleState('');
+  } catch (e) { setStatus('Não consegui desfazer: ' + e.message, 'bad'); }
+  finally { $('undo').disabled = false; }
+};
+</script>
+</body>
+</html>

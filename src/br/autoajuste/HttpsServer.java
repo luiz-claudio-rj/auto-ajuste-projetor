@@ -1,0 +1,196 @@
+package br.autoajuste;
+
+import android.util.Log;
+
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLServerSocket;
+
+/** Servidor HTTPS minimalista (HTTP/1.1, Connection: close). Só para a rede local. */
+public final class HttpsServer {
+    private static final String TAG = "AutoAjuste/Http";
+    private static final int MAX_BODY = 8 * 1024 * 1024;
+
+    public static final class Request {
+        public String method, path, query;
+        public final Map<String, String> headers = new HashMap<>();
+        public byte[] body = new byte[0];
+
+        public String param(String name) {
+            if (query == null) return null;
+            for (String kv : query.split("&")) {
+                int i = kv.indexOf('=');
+                if (i > 0 && kv.substring(0, i).equals(name)) return kv.substring(i + 1);
+            }
+            return null;
+        }
+
+        public String bodyText() { return new String(body, StandardCharsets.UTF_8); }
+    }
+
+    public static final class Response {
+        public int status = 200;
+        public String type = "text/plain; charset=utf-8";
+        public byte[] body = new byte[0];
+
+        public static Response of(int status, String type, byte[] body) {
+            Response r = new Response();
+            r.status = status; r.type = type; r.body = body;
+            return r;
+        }
+
+        public static Response text(int status, String s) {
+            return of(status, "text/plain; charset=utf-8", s.getBytes(StandardCharsets.UTF_8));
+        }
+
+        public static Response json(String s) {
+            return of(200, "application/json; charset=utf-8", s.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    public interface Handler { Response handle(Request req) throws Exception; }
+
+    private final int port;
+    private final Handler handler;
+    // cached: cada conexão keep-alive ocupa uma thread enquanto estiver aberta (o navegador abre até ~6)
+    private final ExecutorService pool = Executors.newCachedThreadPool();
+    private volatile SSLServerSocket server;
+    private volatile boolean running;
+
+    public HttpsServer(int port, Handler handler) {
+        this.port = port;
+        this.handler = handler;
+    }
+
+    public void start(InputStream p12, char[] password) throws Exception {
+        KeyStore ks = KeyStore.getInstance("PKCS12");
+        ks.load(p12, password);
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(ks, password);
+        SSLContext ctx = SSLContext.getInstance("TLS");
+        ctx.init(kmf.getKeyManagers(), null, null);
+
+        server = (SSLServerSocket) ctx.getServerSocketFactory().createServerSocket();
+        server.setReuseAddress(true);
+        server.bind(new InetSocketAddress(port));
+        server.setEnabledProtocols(new String[]{"TLSv1.2"});
+        running = true;
+
+        Thread t = new Thread(() -> {
+            while (running) {
+                try {
+                    Socket s = server.accept();
+                    pool.execute(() -> serve(s));
+                } catch (Exception e) {
+                    if (running) Log.w(TAG, "accept: " + e);
+                }
+            }
+        }, "https-accept");
+        t.setDaemon(true);
+        t.start();
+        Log.i(TAG, "ouvindo em :" + port);
+    }
+
+    public void stop() {
+        running = false;
+        try { if (server != null) server.close(); } catch (Exception ignored) {}
+        pool.shutdownNow();
+    }
+
+    /** Atende várias requisições na mesma conexão TLS (keep-alive) para evitar handshakes repetidos. */
+    private void serve(Socket s) {
+        try (Socket sock = s) {
+            sock.setSoTimeout(30000);
+            InputStream in = new BufferedInputStream(sock.getInputStream());
+            OutputStream out = sock.getOutputStream();
+            for (int n = 0; n < 10000 && running; n++) {
+                Request req = read(in);
+                if (req == null) return;
+                Response resp;
+                try {
+                    resp = handler.handle(req);
+                    if (resp == null) resp = Response.text(404, "não encontrado");
+                } catch (Exception e) {
+                    Log.w(TAG, "handler: " + e);
+                    resp = Response.text(500, "erro: " + e.getMessage());
+                }
+                boolean close = "close".equalsIgnoreCase(req.headers.get("connection"));
+                write(out, resp, !close);
+                if (close) return;
+            }
+        } catch (java.net.SocketTimeoutException e) {
+            // conexão ociosa: normal
+        } catch (Exception e) {
+            Log.d(TAG, "conexão: " + e);
+        }
+    }
+
+    private static String readLine(InputStream in) throws Exception {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        int c;
+        while ((c = in.read()) != -1) {
+            if (c == '\n') break;
+            if (c != '\r') b.write(c);
+            if (b.size() > 16384) throw new IllegalStateException("linha muito longa");
+        }
+        if (c == -1 && b.size() == 0) return null;
+        return b.toString("UTF-8");
+    }
+
+    private static Request read(InputStream in) throws Exception {
+        String line = readLine(in);
+        if (line == null || line.isEmpty()) return null;
+        String[] parts = line.split(" ");
+        if (parts.length < 2) return null;
+        Request r = new Request();
+        r.method = parts[0];
+        String target = parts[1];
+        int q = target.indexOf('?');
+        r.path = q >= 0 ? target.substring(0, q) : target;
+        r.query = q >= 0 ? target.substring(q + 1) : null;
+        String h;
+        while ((h = readLine(in)) != null && !h.isEmpty()) {
+            int i = h.indexOf(':');
+            if (i > 0) r.headers.put(h.substring(0, i).trim().toLowerCase(Locale.ROOT), h.substring(i + 1).trim());
+        }
+        String cl = r.headers.get("content-length");
+        if (cl != null) {
+            int n = Integer.parseInt(cl);
+            if (n < 0 || n > MAX_BODY) throw new IllegalStateException("corpo grande demais");
+            byte[] body = new byte[n];
+            int off = 0;
+            while (off < n) {
+                int k = in.read(body, off, n - off);
+                if (k < 0) break;
+                off += k;
+            }
+            r.body = body;
+        }
+        return r;
+    }
+
+    private static void write(OutputStream out, Response r, boolean keepAlive) throws Exception {
+        String head = "HTTP/1.1 " + r.status + " " + (r.status == 200 ? "OK" : "ERR") + "\r\n"
+                + "Content-Type: " + r.type + "\r\n"
+                + "Content-Length: " + r.body.length + "\r\n"
+                + "Cache-Control: no-store\r\n"
+                + (keepAlive ? "Connection: keep-alive\r\nKeep-Alive: timeout=30\r\n\r\n" : "Connection: close\r\n\r\n");
+        out.write(head.getBytes(StandardCharsets.UTF_8));
+        out.write(r.body);
+        out.flush();
+    }
+}
