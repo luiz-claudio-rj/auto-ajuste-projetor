@@ -6,16 +6,21 @@ import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -25,6 +30,7 @@ import javax.net.ssl.SSLServerSocket;
 public final class HttpsServer {
     private static final String TAG = "AutoAjuste/Http";
     private static final int MAX_CONNECTIONS = 32, MAX_PER_ADDRESS = 16;   // navegador abre até ~6; navegador e app instalado somam 12
+    private static final int MAX_PRE_AUTH = 12, MAX_PRE_AUTH_PER_ADDRESS = 8;   // ainda sem código: acima dos ~6 que um navegador abre de uma vez
     private static final int PRE_AUTH_TIMEOUT_MS = 8000, IDLE_TIMEOUT_MS = 30000;
     private static final int MAX_HEADERS = 64, MAX_HEADER_BYTES = 32 * 1024;
     private static final long REQUEST_DEADLINE_MS = 20000;
@@ -74,8 +80,13 @@ public final class HttpsServer {
     private final int port;
     private final Handler handler;
     private final BodyLimit bodyLimit;
-    private final Map<InetAddress, Integer> open = new HashMap<>();
-    private int openTotal;
+    private final Map<String, Integer> open = new HashMap<>(), preAuth = new HashMap<>();
+    private int openTotal, preAuthTotal;
+    private final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "https-prazo");
+        t.setDaemon(true);
+        return t;
+    });
     // cached: cada conexão keep-alive ocupa uma thread enquanto estiver aberta (o navegador abre até ~6)
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private volatile SSLServerSocket server;
@@ -105,17 +116,15 @@ public final class HttpsServer {
             while (running) {
                 try {
                     Socket s = server.accept();
-                    InetAddress from = s.getInetAddress();
+                    String from = addressKey(s.getInetAddress());
                     if (!reserve(from)) {
                         s.close();
                         continue;
                     }
                     try {
-                        pool.execute(() -> {
-                            try { serve(s); } finally { release(from); }
-                        });
+                        pool.execute(() -> serve(s, from));
                     } catch (RuntimeException e) {
-                        release(from);
+                        release(from, true);
                         s.close();
                     }
                 } catch (Exception e) {
@@ -128,37 +137,70 @@ public final class HttpsServer {
         Log.i(TAG, "ouvindo em :" + port);
     }
 
-    private synchronized boolean reserve(InetAddress from) {
-        int mine = open.getOrDefault(from, 0);
-        if (openTotal >= MAX_CONNECTIONS || mine >= MAX_PER_ADDRESS) return false;
-        open.put(from, mine + 1);
+    /** No IPv6, um aparelho controla o bloco /64 inteiro: conta tudo como um endereço só. */
+    private static String addressKey(InetAddress a) {
+        byte[] b = a.getAddress();
+        return Arrays.toString(a instanceof Inet6Address ? Arrays.copyOf(b, 8) : b);
+    }
+
+    private static void add(Map<String, Integer> counts, String key, int delta) {
+        int v = counts.getOrDefault(key, 0) + delta;
+        if (v <= 0) counts.remove(key); else counts.put(key, v);
+    }
+
+    private synchronized boolean reserve(String from) {
+        if (openTotal >= MAX_CONNECTIONS || open.getOrDefault(from, 0) >= MAX_PER_ADDRESS) return false;
+        if (preAuthTotal >= MAX_PRE_AUTH || preAuth.getOrDefault(from, 0) >= MAX_PRE_AUTH_PER_ADDRESS) return false;
+        add(open, from, 1);
+        add(preAuth, from, 1);
         openTotal++;
+        preAuthTotal++;
         return true;
     }
 
-    private synchronized void release(InetAddress from) {
-        int mine = open.getOrDefault(from, 1) - 1;
-        if (mine <= 0) open.remove(from); else open.put(from, mine);
+    /** Apresentou o código: deixa as vagas de quem ainda não se identificou. */
+    private synchronized void promote(String from) {
+        add(preAuth, from, -1);
+        preAuthTotal--;
+    }
+
+    private synchronized void release(String from, boolean stillPreAuth) {
+        add(open, from, -1);
         openTotal--;
+        if (stillPreAuth) promote(from);
+    }
+
+    private static void closeQuietly(Socket s) {
+        try { s.close(); } catch (Exception ignored) {}
     }
 
     public void stop() {
         running = false;
         try { if (server != null) server.close(); } catch (Exception ignored) {}
+        watchdog.shutdownNow();
         pool.shutdownNow();
     }
 
     /** Atende várias requisições na mesma conexão TLS (keep-alive) para evitar handshakes repetidos. */
-    private void serve(Socket s) {
+    private void serve(Socket s, String from) {
+        boolean preAuthSlot = true;
+        // prazo fixo desde a abertura: vale para o handshake e para quem envia aos poucos, que timeout de leitura não pega.
+        // O fechamento roda no pool porque fechar um socket TLS pode demorar, e o vigia é um só.
+        ScheduledFuture<?> deadline = watchdog.schedule(() -> pool.execute(() -> closeQuietly(s)), PRE_AUTH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         try (Socket sock = s) {
-            sock.setSoTimeout(PRE_AUTH_TIMEOUT_MS);        // sem código, a conexão não fica ocupando vaga
+            sock.setSoTimeout(PRE_AUTH_TIMEOUT_MS);
             InputStream in = new BufferedInputStream(sock.getInputStream());
             OutputStream out = sock.getOutputStream();
             for (int n = 0; n < 10000 && running; n++) {
                 Request req = read(in);
                 if (req == null) return;
                 boolean authorized = bodyLimit.maxBody(req) > 0;
-                if (authorized) sock.setSoTimeout(IDLE_TIMEOUT_MS);
+                if (authorized && preAuthSlot) {
+                    deadline.cancel(false);
+                    promote(from);
+                    preAuthSlot = false;
+                    sock.setSoTimeout(IDLE_TIMEOUT_MS);
+                }
                 Response resp;
                 try {
                     resp = handler.handle(req);
@@ -175,6 +217,9 @@ public final class HttpsServer {
             // conexão ociosa: normal
         } catch (Throwable e) {          // inclui falta de memória: derruba só esta conexão
             Log.d(TAG, "conexão: " + e);
+        } finally {
+            deadline.cancel(false);
+            release(from, preAuthSlot);
         }
     }
 
