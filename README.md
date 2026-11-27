@@ -128,6 +128,6 @@ Os testes com fotos reais são pulados quando `tests/fixtures/` não existe.
 
 ## Créditos e licença
 
-Licença MIT. Inclui [ZXing](https://github.com/zxing/zxing) (Apache 2.0) em `libs/`.
+Feito por [Luiz Claudio](https://oluiz.dev). Licença MIT. Inclui [ZXing](https://github.com/zxing/zxing) (Apache 2.0) em `libs/`.
 
 Este projeto não é afiliado ao fabricante do projetor. Use por sua conta e risco.
