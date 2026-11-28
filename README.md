@@ -2,7 +2,7 @@
 
 Corrige o keystone e o foco do projetor smart TD95 Pro usando a câmera do celular. O app roda no projetor, e o celular conversa direto com ele pelo Wi-Fi, sem nuvem e sem conta.
 
-Página do projeto: https://luiz-claudio-rj.github.io/auto-ajuste-projetor/
+Página do projeto: https://autoajuste.oluiz.dev/
 
 ## Como funciona
 
